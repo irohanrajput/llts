@@ -35,7 +35,7 @@ async def lookup_entity(
     if not summary:
         return EntityTimeline(entity=entity, entries=entries)
 
-    claims, insufficient, dropped = await summarize(
+    result = await summarize(
         question or f"What is the current status of {entity.display_name}?",
         [entry.body for entry in entries],
     )
@@ -43,8 +43,9 @@ async def lookup_entity(
         entity=entity,
         entries=entries,
         summary=Summary(
-            claims=[Claim(text=c.text, cites=c.cites) for c in claims],
-            insufficient_evidence=insufficient,
-            dropped=dropped,
+            claims=[Claim(text=c.text, cites=c.cites) for c in result.claims],
+            note=result.note,
+            insufficient_evidence=result.insufficient_evidence,
+            dropped=result.dropped,
         ),
     )

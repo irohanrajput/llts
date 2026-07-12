@@ -1,13 +1,17 @@
 """Grounded answering.
 
 The model is handed numbered evidence and may only rearrange it. Whatever it emits is
-then verified in code — not in the prompt:
+verified in code — not in the prompt:
 
-  1. every citation must point at an entry we actually retrieved
+  1. every CLAIM must cite an entry we actually retrieved
   2. every number in a claim must appear verbatim in an entry that claim cites
 
-A claim that fails either check is stripped, and the log says exactly why. That is what
-makes a hallucinated order number impossible to show the owner, rather than unlikely.
+A claim failing either check is stripped, and the log says why. A hallucinated order
+number is therefore impossible to show the owner, not merely unlikely.
+
+`note` is separate on purpose. "The messages do not state a total" asserts no fact and
+so has nothing to cite — but it must still not smuggle in a number, so it is checked
+against the whole evidence set.
 """
 
 import re
@@ -30,7 +34,15 @@ class Claim(BaseModel):
 
 class Answer(BaseModel):
     claims: list[Claim]
+    note: str | None
     insufficient_evidence: bool
+
+
+class Result(BaseModel):
+    claims: list[Claim] = []
+    note: str | None = None
+    insufficient_evidence: bool = True
+    dropped: int = 0
 
 
 def _numbers(text: str) -> set[str]:
@@ -58,11 +70,10 @@ def grounded(claim: Claim, evidence: list[str]) -> bool:
     return rejection(claim, evidence) is None
 
 
-async def summarize(question: str, evidence: list[str]) -> tuple[list[Claim], bool, int]:
-    """-> (verified claims, insufficient_evidence, claims the gate stripped)"""
+async def summarize(question: str, evidence: list[str]) -> Result:
     if not evidence:
         logger.info("no evidence for %r — the model is not asked", question)
-        return [], True, 0
+        return Result()
 
     numbered = "\n".join(f"[{n}] {body}" for n, body in enumerate(evidence, 1))
     logger.info("asking: %r over %d entries", question, len(evidence))
@@ -70,7 +81,7 @@ async def summarize(question: str, evidence: list[str]) -> tuple[list[Claim], bo
     answer = await ask(GROUNDED_ANSWER.format(evidence=numbered, question=question), Answer)
     if answer is None:
         logger.error("no answer from the model for %r", question)
-        return [], True, 0
+        return Result()
 
     kept: list[Claim] = []
     for claim in answer.claims:
@@ -81,8 +92,11 @@ async def summarize(question: str, evidence: list[str]) -> tuple[list[Claim], bo
         else:
             logger.warning("  DROPPED %r %s — %s", claim.text, claim.cites, why)
 
-    dropped = len(answer.claims) - len(kept)
-    insufficient = answer.insufficient_evidence or not kept
+    # a caveat may not smuggle in a number that no message states
+    note = answer.note
+    if note and (invented := _numbers(note) - _numbers(" ".join(evidence))):
+        logger.warning("  DROPPED note %r — states %s", note, sorted(invented))
+        note = None
 
     logger.info(
         "answered %r: %d/%d claims survived the gate%s",
@@ -91,4 +105,9 @@ async def summarize(question: str, evidence: list[str]) -> tuple[list[Claim], bo
         len(answer.claims),
         ", model said the evidence was insufficient" if answer.insufficient_evidence else "",
     )
-    return kept, insufficient, dropped
+    return Result(
+        claims=kept,
+        note=note,
+        insufficient_evidence=answer.insufficient_evidence or not kept,
+        dropped=len(answer.claims) - len(kept),
+    )

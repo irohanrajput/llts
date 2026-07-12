@@ -23,6 +23,7 @@ class Claim(BaseModel):
 
 class Summary(BaseModel):
     claims: list[Claim]
+    note: str | None  # a caveat that asserts no fact, so it cites nothing
     insufficient_evidence: bool
     dropped: int  # claims the verification gate stripped. Surfaced, never hidden.
 
