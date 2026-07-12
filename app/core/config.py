@@ -6,6 +6,7 @@ class Settings(BaseSettings):
 
     app_name: str = "llts"
     env: str = "local"
+    port: int = 8000
     database_url: str
     jwt_secret: str
     jwt_ttl_min: int = 60 * 24

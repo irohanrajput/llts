@@ -19,3 +19,13 @@ async def unhandled_error(request: Request, exc: Exception) -> JSONResponse:
     """Last resort: log the traceback, and never leak internals to the client."""
     logger.exception("unhandled error on %s %s", request.method, request.url.path)
     return JSONResponse(status_code=500, content={"detail": "Internal server error"})
+
+
+if __name__ == "__main__":
+    import uvicorn
+
+    uvicorn.run(
+        "app.main:app",
+        port=settings.port,
+        reload=settings.env == "local",
+    )
