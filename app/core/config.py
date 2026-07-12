@@ -11,5 +11,8 @@ class Settings(BaseSettings):
     jwt_secret: str
     jwt_ttl_min: int = 60 * 24
 
+    gemini_api_key: str = ""  # unset: the LLM pass is skipped, nothing else changes
+    gemini_model: str = "gemini-2.5-flash"
+
 
 settings = Settings()

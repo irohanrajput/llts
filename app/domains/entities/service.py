@@ -11,9 +11,12 @@ from sqlalchemy import select
 from sqlalchemy.dialects.postgresql import insert
 from sqlalchemy.ext.asyncio import AsyncSession
 
+from app.ai.parties import propose_parties
+from app.core.db.session import SessionLocal
 from app.core.logging import get_logger
 from app.domains.entities.models import Entity, Mention, UnresolvedMention
 from app.domains.entities.parser import EntityMatch, parse
+from app.domains.entities.parser.gazetteer import find_known, locate, normalize
 from app.domains.entries.models import Entry
 from app.domains.lexicon.service import LexiconService
 
@@ -31,20 +34,12 @@ class EntityService:
         terms = await self.lexicon.terms_for(entry.business_id)
         result = parse(entry.body, terms)
 
-        for match in result.matches:
+        parties = await self._known_parties(entry.business_id)
+        matches = result.matches + find_known(entry.body, parties)
+
+        for match in matches:
             entity_id = await self._upsert_entity(entry.business_id, match)
-            await self.session.execute(
-                insert(Mention)
-                .values(
-                    business_id=entry.business_id,
-                    entry_id=entry.id,
-                    entity_id=entity_id,
-                    span_start=match.span_start,
-                    span_end=match.span_end,
-                    extractor="regex",
-                )
-                .on_conflict_do_nothing()
-            )
+            await self._add_mention(entry, entity_id, match, "regex")
 
         for ref in result.unresolved:
             self.session.add(
@@ -59,11 +54,50 @@ class EntityService:
                 )
             )
 
-        if result.matches or result.unresolved:
-            logger.info(
-                "entry %s: %d linked, %d unresolved",
-                entry.id, len(result.matches), len(result.unresolved),
+        logger.info("entry %s: %d linked, %d unresolved", entry.id, len(matches), len(result.unresolved))
+
+    async def enrich(self, entry: Entry) -> None:
+        """Ask the model for party names we don't know yet. Off the write path."""
+        parties = await self._known_parties(entry.business_id)
+        if find_known(entry.body, parties):
+            return  # already linked deterministically — no model call
+
+        for name in await propose_parties(entry.body):
+            span = locate(entry.body, name)
+            if span is None:
+                logger.info("dropped party %r: not present in the entry text", name)
+                continue
+
+            match = EntityMatch("party", normalize(name), name, *span)
+            entity_id = await self._upsert_entity(entry.business_id, match)
+            await self._add_mention(entry, entity_id, match, "llm")
+            logger.info("entry %s: party %r linked by llm", entry.id, name)
+
+        await self.session.commit()
+
+    async def _known_parties(self, business_id: uuid.UUID) -> dict[str, str]:
+        rows = await self.session.execute(
+            select(Entity.canonical_key, Entity.display_name).where(
+                Entity.business_id == business_id, Entity.type == "party"
             )
+        )
+        return dict(rows.all())
+
+    async def _add_mention(
+        self, entry: Entry, entity_id: uuid.UUID, match: EntityMatch, extractor: str
+    ) -> None:
+        await self.session.execute(
+            insert(Mention)
+            .values(
+                business_id=entry.business_id,
+                entry_id=entry.id,
+                entity_id=entity_id,
+                span_start=match.span_start,
+                span_end=match.span_end,
+                extractor=extractor,
+            )
+            .on_conflict_do_nothing()
+        )
 
     async def _upsert_entity(self, business_id: uuid.UUID, match: EntityMatch) -> uuid.UUID:
         """ON CONFLICT, never SELECT-then-INSERT: two entries mentioning #4521 at the
@@ -123,3 +157,17 @@ class EntityService:
             .distinct()
         )
         return list(rows)
+
+
+async def enrich_entry(entry_id: uuid.UUID) -> None:
+    """Background task. Needs its own session — the request's is closed by now.
+
+    Nothing here may raise: a failed enrichment is a recall gap, never a lost entry.
+    """
+    try:
+        async with SessionLocal() as session:
+            entry = await session.get(Entry, entry_id)
+            if entry is not None:
+                await EntityService(session).enrich(entry)
+    except Exception as exc:
+        logger.error("enrichment failed for entry %s: %s", entry_id, exc)

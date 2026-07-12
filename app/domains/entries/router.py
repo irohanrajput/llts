@@ -1,11 +1,12 @@
 import uuid
 from datetime import datetime
 
-from fastapi import APIRouter, Depends, Query
+from fastapi import APIRouter, BackgroundTasks, Depends, Query
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.core.auth.service import current_member
 from app.core.db.session import get_session
+from app.domains.entities.service import enrich_entry
 from app.domains.entries.schema import EntryCreate, EntryOut, EntryPage
 from app.domains.entries.service import EntryService
 from app.domains.users.models import User
@@ -20,10 +21,13 @@ def get_service(session: AsyncSession = Depends(get_session)) -> EntryService:
 @entry_router.post("", status_code=201)
 async def create_entry(
     payload: EntryCreate,
+    background: BackgroundTasks,
     service: EntryService = Depends(get_service),
     member: User = Depends(current_member),
 ) -> EntryOut:
-    return await service.create(member.business_id, member.id, payload.body, payload.sent_at)
+    entry = await service.create(member.business_id, member.id, payload.body, payload.sent_at)
+    background.add_task(enrich_entry, entry.id)  # the LLM never blocks the write
+    return entry
 
 
 @entry_router.get("")
