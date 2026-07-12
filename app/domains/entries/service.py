@@ -1,0 +1,105 @@
+"""Entries: append-only updates filed by a user, always scoped to their business.
+
+An entry is never updated or deleted — a correction is a new entry. That is what
+makes it possible to reason about conflicting reports over time.
+"""
+
+import uuid
+from datetime import datetime, timezone
+
+from fastapi import HTTPException
+from sqlalchemy import func, select
+from sqlalchemy.exc import IntegrityError
+from sqlalchemy.ext.asyncio import AsyncSession
+
+from app.core.logging import get_logger
+from app.domains.entries.models import Entry
+from app.domains.users.models import User
+
+logger = get_logger(__name__)
+
+
+class EntryService:
+    def __init__(self, session: AsyncSession):
+        self.session = session
+
+    async def _get_author(self, user_id: uuid.UUID) -> User:
+        """The author must exist and belong to a business — that business is the one
+        the entry is filed under. The client never gets to name it."""
+        user = await self.session.get(User, user_id)
+        if user is None:
+            raise HTTPException(status_code=401, detail="User no longer exists")
+        if user.business_id is None:
+            raise HTTPException(
+                status_code=403, detail="You must belong to a business to file an entry"
+            )
+        return user
+
+    async def create(self, author_id: uuid.UUID, body: str, sent_at: datetime | None) -> Entry:
+        author = await self._get_author(author_id)
+
+        entry = Entry(
+            business_id=author.business_id,
+            author_id=author.id,
+            body=body,
+            sent_at=sent_at or datetime.now(timezone.utc),
+        )
+        self.session.add(entry)
+
+        try:
+            await self.session.commit()
+        except IntegrityError as exc:
+            await self.session.rollback()
+            logger.warning("entry insert failed, rolled back: %s", exc.orig)
+            raise HTTPException(status_code=409, detail="Could not save entry") from exc
+
+        logger.info(
+            "entry %s filed by user %s in business %s", entry.id, author.id, author.business_id
+        )
+        return entry
+
+    async def get(self, entry_id: uuid.UUID, caller_id: uuid.UUID) -> Entry:
+        caller = await self._get_author(caller_id)
+
+        entry = await self.session.get(Entry, entry_id)
+        # an entry in another business is a 404, not a 403 — we don't confirm it exists
+        if entry is None or entry.business_id != caller.business_id:
+            raise HTTPException(status_code=404, detail="Entry not found")
+        return entry
+
+    async def list(
+        self,
+        caller_id: uuid.UUID,
+        author_id: uuid.UUID | None = None,
+        sent_from: datetime | None = None,
+        sent_to: datetime | None = None,
+        q: str | None = None,
+        limit: int = 50,
+        offset: int = 0,
+    ) -> tuple[list[Entry], int]:
+        caller = await self._get_author(caller_id)
+
+        if sent_from and sent_to and sent_from > sent_to:
+            raise HTTPException(status_code=422, detail="'from' must be before 'to'")
+
+        # the tenant filter is not optional and never client-supplied
+        filters = [Entry.business_id == caller.business_id]
+
+        if author_id:
+            filters.append(Entry.author_id == author_id)
+        if sent_from:
+            filters.append(Entry.sent_at >= sent_from)
+        if sent_to:
+            filters.append(Entry.sent_at < sent_to)  # half-open, so day ranges don't overlap
+        if q:
+            filters.append(Entry.body.ilike(f"%{q}%"))
+
+        total = await self.session.scalar(select(func.count()).select_from(Entry).where(*filters))
+        rows = await self.session.scalars(
+            select(Entry)
+            .where(*filters)
+            .order_by(Entry.sent_at.desc(), Entry.id.desc())  # id breaks ties, paging stays stable
+            .limit(limit)
+            .offset(offset)
+        )
+        return list(rows), total or 0
