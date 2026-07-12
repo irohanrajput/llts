@@ -8,6 +8,7 @@ class Settings(BaseSettings):
 
     app_name: str = "llts"
     env: str = "local"
+    database_url: str
 
 
 @lru_cache
