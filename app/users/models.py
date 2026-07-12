@@ -1,4 +1,4 @@
-"""A person who signs in and files entries. Belongs to one business."""
+"""A person. Standalone until they join a business (business_id is the membership)."""
 
 import uuid
 
@@ -12,11 +12,11 @@ from app.db.base import Base, TimestampMixin, UUIDMixin
 class User(UUIDMixin, TimestampMixin, Base):
     __tablename__ = "users"
 
-    business_id: Mapped[uuid.UUID] = mapped_column(
+    username: Mapped[str] = mapped_column(String(50), unique=True, nullable=False)
+    name: Mapped[str] = mapped_column(String(120), nullable=False)
+    password_hash: Mapped[str] = mapped_column(String(255), nullable=False)
+    business_id: Mapped[uuid.UUID | None] = mapped_column(
         UUID(as_uuid=True),
         ForeignKey("businesses.id"),
-        nullable=False,
+        nullable=True,
     )
-    email: Mapped[str] = mapped_column(String(255), unique=True, nullable=False)
-    password_hash: Mapped[str] = mapped_column(String(255), nullable=False)
-    name: Mapped[str] = mapped_column(String(120), nullable=False)

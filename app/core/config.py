@@ -9,6 +9,8 @@ class Settings(BaseSettings):
     app_name: str = "llts"
     env: str = "local"
     database_url: str
+    jwt_secret: str
+    jwt_ttl_min: int = 60 * 24
 
 
 @lru_cache
