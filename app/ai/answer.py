@@ -1,19 +1,3 @@
-"""Grounded answering.
-
-The model is handed numbered evidence and may only rearrange it. Whatever it emits is
-verified in code — not in the prompt:
-
-  1. every CLAIM must cite an entry we actually retrieved
-  2. every number in a claim must appear verbatim in an entry that claim cites
-
-A claim failing either check is stripped, and the log says why. A hallucinated order
-number is therefore impossible to show the owner, not merely unlikely.
-
-`note` is separate on purpose. "The messages do not state a total" asserts no fact and
-so has nothing to cite — but it must still not smuggle in a number, so it is checked
-against the whole evidence set.
-"""
-
 import re
 
 from pydantic import BaseModel
@@ -49,8 +33,9 @@ def _numbers(text: str) -> set[str]:
     return {m.replace(",", "") for m in NUMBER.findall(text)}
 
 
+# The gate. The prompt asks the model to behave; this is what makes it. A hallucinated
+# order number is not unlikely — it is unrepresentable.
 def rejection(claim: Claim, evidence: list[str]) -> str | None:
-    """Why this claim may not be shown. None if it is grounded."""
     if not claim.cites:
         return "cites nothing"
 
@@ -72,7 +57,6 @@ def grounded(claim: Claim, evidence: list[str]) -> bool:
 
 async def summarize(question: str, evidence: list[str]) -> Result:
     if not evidence:
-        logger.info("no evidence for %r — the model is not asked", question)
         return Result()
 
     numbered = "\n".join(f"[{n}] {body}" for n, body in enumerate(evidence, 1))
@@ -80,10 +64,9 @@ async def summarize(question: str, evidence: list[str]) -> Result:
 
     answer = await ask(GROUNDED_ANSWER.format(evidence=numbered, question=question), Answer)
     if answer is None:
-        logger.error("no answer from the model for %r", question)
         return Result()
 
-    kept: list[Claim] = []
+    kept = []
     for claim in answer.claims:
         why = rejection(claim, evidence)
         if why is None:
@@ -92,19 +75,13 @@ async def summarize(question: str, evidence: list[str]) -> Result:
         else:
             logger.warning("  DROPPED %r %s — %s", claim.text, claim.cites, why)
 
-    # a caveat may not smuggle in a number that no message states
+    # a caveat asserts no fact, so it cites nothing — but it may not smuggle in a number
     note = answer.note
     if note and (invented := _numbers(note) - _numbers(" ".join(evidence))):
         logger.warning("  DROPPED note %r — states %s", note, sorted(invented))
         note = None
 
-    logger.info(
-        "answered %r: %d/%d claims survived the gate%s",
-        question,
-        len(kept),
-        len(answer.claims),
-        ", model said the evidence was insufficient" if answer.insufficient_evidence else "",
-    )
+    logger.info("answered %r: %d/%d claims survived", question, len(kept), len(answer.claims))
     return Result(
         claims=kept,
         note=note,

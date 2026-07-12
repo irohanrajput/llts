@@ -17,5 +17,21 @@ services:
       timeout: 3s
       retries: 5
 
+  api:
+    build: .
+    container_name: llts-api
+    restart: unless-stopped
+    depends_on:
+      postgres:
+        condition: service_healthy
+    environment:
+      DATABASE_URL: postgresql+asyncpg://llts:llts@postgres:5432/llts
+      JWT_SECRET: ${JWT_SECRET:-dev-secret-change-me}
+      GEMINI_API_KEY: ${GEMINI_API_KEY:-}   # unset: the LLM passes are skipped
+      GEMINI_MODEL: ${GEMINI_MODEL:-gemini-2.5-flash}
+      ENV: docker
+    ports:
+      - "8000:8000"
+
 volumes:
   pgdata:

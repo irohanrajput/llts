@@ -50,6 +50,27 @@ Numbered evidence:
 
 Question: {question}"""
 
+CUE_TRIAGE = """In an Indian B2B WhatsApp group, the word "{term}" appeared next to a
+number and we do not know what that word means.
+
+How it was used:
+{samples}
+
+Does "{term}" NAME A KIND OF BUSINESS THING that gets identified by a number — like an
+order, an invoice, a challan, a machine, a lorry receipt? Or is it just an ordinary word
+that happened to land beside a number?
+
+  "shipment 3"  -> shipment names a thing that is numbered.   is_entity: true
+  "challan 88"  -> yes.                                        is_entity: true
+  "press 4"     -> yes, a machine.                             is_entity: true
+  "send 4"      -> "send" is a verb.                           is_entity: false
+  "did 50"      -> a verb.                                     is_entity: false
+  "for 20"      -> a preposition.                              is_entity: false
+  "tonight 4"   -> a time word.                                is_entity: false
+
+Say true only if the word is the NAME of a numbered thing. Verbs, prepositions,
+adjectives and time words are all false."""
+
 PARTY_NAMES = """You read short WhatsApp updates from an Indian B2B business (manufacturers,
 traders, distributors). List the customer or supplier names mentioned — a person or a
 firm, what the trade calls a "party".

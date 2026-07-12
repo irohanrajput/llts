@@ -1,27 +1,11 @@
-"""The parser.
-
-It does not look for numbers. It looks for (cue, number) pairs — because the same
-digits mean four different things depending on the word next to them:
-
-    "paid ₹2,550"        → amount     (guard)
-    "order 2,550 recd"   → order:2550 (entity)
-    "2,550 pcs"          → quantity   (guard)
-    "down for 2 hours"   → duration   (guard)
-
-Rules, in order:
-  1. GUARD WINS      any adjacent guard term and the number is claimed. Not an entity.
-  2. ONE TYPE        exactly one entity type adjacent → that entity.
-  3. CONFLICT        two different entity types adjacent → we do NOT guess. Unresolved.
-  4. NOTHING         id-shaped number with no cue → unresolved, so the gap is visible.
-
-Fuzzy matching applies to the CUE only (a closed set of ~50 words, where a typo is
-recoverable). NEVER to the identifier (an open set, where one character means a
-different real order).
-"""
-
 import re
 
-from app.domains.entities.parser.types import EntityMatch, ParseResult, Term, UnresolvedRef
+from app.domains.entities.parser.types import (
+    EntityMatch,
+    ParseResult,
+    Term,
+    UnresolvedRef,
+)
 
 # numbers may carry thousands separators; words may carry a trailing dot ("rs.")
 TOKEN_RE = re.compile(r"(?P<num>\d[\d,]*\d|\d)|(?P<word>[A-Za-z]+\.?)|(?P<sym>/-|₹|#)")
@@ -55,7 +39,6 @@ def _tokenize(text: str) -> list[_Token]:
 
 
 def _edit_distance_le_1(a: str, b: str) -> bool:
-    """True if a and b are within one insert/delete/substitute."""
     la, lb = len(a), len(b)
     if abs(la - lb) > 1:
         return False
@@ -63,7 +46,7 @@ def _edit_distance_le_1(a: str, b: str) -> bool:
         return True
 
     if la == lb:  # one substitution allowed
-        return sum(x != y for x, y in zip(a, b)) == 1
+        return sum(x != y for x, y in zip(a, b, strict=True)) == 1
 
     # one insertion: walk the shorter against the longer, allowing a single skip
     short, long = (a, b) if la < lb else (b, a)
@@ -100,7 +83,6 @@ def _find_term(token: _Token, lexicon: dict[str, Term]) -> Term | None:
 
 
 def _neighbours(tokens: list[_Token], i: int) -> list[tuple[_Token, int, bool]]:
-    """Tokens near tokens[i] as (token, distance, is_prefix). Left side first."""
     out = []
     for d in range(1, LEFT_WINDOW + 1):
         if i - d >= 0:
@@ -129,8 +111,6 @@ def _display_name(entity_type: str, cue_norm: str, number: str) -> str:
 
 
 def parse(text: str, lexicon: list[Term]) -> ParseResult:
-    """Find entity references in `text`. Runs on ingest AND on the lookup query —
-    the same function on both sides is what makes them agree."""
     terms = {t.term_norm: t for t in lexicon}
     tokens = _tokenize(text)
 
@@ -191,8 +171,12 @@ def parse(text: str, lexicon: list[Term]) -> ParseResult:
             types = set()
 
         digits = token.text.replace(",", "")
-        if len(digits) < MIN_ID_DIGITS:
-            continue  # too short to be an identifier; not worth asking a human about
+
+        # an unknown word sitting exactly where a cue goes IS the signal — "shipment 3"
+        # and "floor 2" are obviously references, whatever the digit count. Only a BARE
+        # number needs the length floor, to keep "we did 50 today" out of the queue.
+        if len(digits) < MIN_ID_DIGITS and nearest_unknown_word is None:
+            continue
 
         if len(types) > 1:
             # rule 3: "order 4521 invoice" is genuinely ambiguous. Never guess —

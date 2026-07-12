@@ -1,9 +1,3 @@
-"""The cue vocabulary: which words, next to a number, mean what.
-
-A row says: "a number adjacent to `term` is a `entity_type`".
-polarity=guard means the number is claimed and is NOT an entity ("₹2,550", "20 pcs").
-"""
-
 import uuid
 
 from sqlalchemy import CheckConstraint, ForeignKey, String, UniqueConstraint
@@ -12,8 +6,9 @@ from sqlalchemy.orm import Mapped, mapped_column
 
 from app.core.db.base import Base, TimestampMixin, UUIDMixin
 
-ENTITY_TYPES = ("order", "invoice", "machine")
-GUARD_TYPES = ("amount", "quantity", "duration", "datetime")
+# a tap may only map a word onto a type we already model. Inventing a type is a schema
+# change (new display rules, new resolver behaviour), not something a tap gets to do.
+TEACHABLE = ("order", "invoice", "machine")
 
 
 class LexiconTerm(UUIDMixin, TimestampMixin, Base):
@@ -35,12 +30,16 @@ class LexiconTerm(UUIDMixin, TimestampMixin, Base):
     __table_args__ = (
         # NULLS NOT DISTINCT, or two global seeds could both claim "order"
         UniqueConstraint(
-            "business_id", "term_norm", name="uq_lexicon_term", postgresql_nulls_not_distinct=True
+            "business_id",
+            "term_norm",
+            name="uq_lexicon_term",
+            postgresql_nulls_not_distinct=True,
         ),
         # a guard can never carry an entity type, and vice versa
         CheckConstraint(
             "(polarity = 'positive' AND entity_type IN ('order','invoice','machine')) "
-            "OR (polarity = 'guard' AND entity_type IN ('amount','quantity','duration','datetime'))",
+            "OR (polarity = 'guard' AND entity_type IN "
+            "('amount','quantity','duration','datetime','ignored'))",
             name="ck_lexicon_polarity",
         ),
         CheckConstraint("source IN ('seed','learned','manual')", name="ck_lexicon_source"),
