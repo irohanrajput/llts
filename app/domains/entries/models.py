@@ -3,7 +3,7 @@
 import uuid
 from datetime import datetime
 
-from sqlalchemy import DateTime, ForeignKey, Text
+from sqlalchemy import DateTime, ForeignKey, Text, UniqueConstraint
 from sqlalchemy.dialects.postgresql import UUID
 from sqlalchemy.orm import Mapped, mapped_column
 
@@ -12,6 +12,10 @@ from app.core.db.base import Base, TimestampMixin, UUIDMixin
 
 class Entry(UUIDMixin, TimestampMixin, Base):
     __tablename__ = "entries"
+
+    # target for the composite FKs on mentions / unresolved_mentions, which is what
+    # makes a cross-business link impossible rather than merely forbidden
+    __table_args__ = (UniqueConstraint("business_id", "id", name="uq_entries_business_id"),)
 
     business_id: Mapped[uuid.UUID] = mapped_column(
         UUID(as_uuid=True),
