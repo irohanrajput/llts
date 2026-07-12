@@ -126,12 +126,33 @@ class EntityService:
         )
 
     async def resolve(self, business_id: uuid.UUID, query: str) -> Entity:
-        """"Order #4521", "order 4521" and "#4521" all land on the same row."""
+        """"Order #4521", "order 4521" and "#4521" all land on the same row.
+
+        The same two passes as ingest, in the same order: identifiers first, then known
+        party names. A question naming both ("payment from Sharma for #4521") resolves to
+        the order, because an id is the more specific thing to ask about.
+        """
         terms = await self.lexicon.terms_for(business_id)
-        matches = parse(query, terms).matches
+        result = parse(query, terms)
+        matches = result.matches
 
         if not matches:
-            raise HTTPException(status_code=422, detail=f"Could not read an entity from {query!r}")
+            matches = find_known(query, await self._known_parties(business_id))
+
+        if not matches:
+            # name the word we didn't understand — "floor 2" fails because `floor` is
+            # not a cue we know, and that is a lexicon gap, not a bad question
+            unknown = next(
+                (ref.cluster_key for ref in result.unresolved if ref.reason == "unknown_cue"), None
+            )
+            raise HTTPException(
+                status_code=422,
+                detail=(
+                    f"I don't know what {unknown!r} refers to"
+                    if unknown
+                    else "No order, invoice, machine or known party in that question"
+                ),
+            )
 
         match = matches[0]
         entity = await self.session.scalar(
