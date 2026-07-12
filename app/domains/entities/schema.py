@@ -16,6 +16,18 @@ class EntityOut(BaseModel):
     created_at: datetime
 
 
+class Claim(BaseModel):
+    text: str
+    cites: list[int]  # 1-based indices into `entries` — the owner can click through
+
+
+class Summary(BaseModel):
+    claims: list[Claim]
+    insufficient_evidence: bool
+    dropped: int  # claims the verification gate stripped. Surfaced, never hidden.
+
+
 class EntityTimeline(BaseModel):
     entity: EntityOut
     entries: list[EntryOut]
+    summary: Summary | None = None
