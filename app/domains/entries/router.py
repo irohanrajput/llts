@@ -4,10 +4,11 @@ from datetime import datetime
 from fastapi import APIRouter, Depends, Query
 from sqlalchemy.ext.asyncio import AsyncSession
 
-from app.core.auth.service import AuthService
+from app.core.auth.service import current_member
 from app.core.db.session import get_session
 from app.domains.entries.schema import EntryCreate, EntryOut, EntryPage
 from app.domains.entries.service import EntryService
+from app.domains.users.models import User
 
 entry_router = APIRouter(prefix="/entries", tags=["entries"])
 
@@ -20,9 +21,9 @@ def get_service(session: AsyncSession = Depends(get_session)) -> EntryService:
 async def create_entry(
     payload: EntryCreate,
     service: EntryService = Depends(get_service),
-    caller_id: uuid.UUID = Depends(AuthService.get_user_id_from_jwt),
+    member: User = Depends(current_member),
 ) -> EntryOut:
-    return await service.create(caller_id, payload.body, payload.sent_at)
+    return await service.create(member.business_id, member.id, payload.body, payload.sent_at)
 
 
 @entry_router.get("")
@@ -34,9 +35,11 @@ async def list_entries(
     limit: int = Query(50, ge=1, le=100),
     offset: int = Query(0, ge=0),
     service: EntryService = Depends(get_service),
-    caller_id: uuid.UUID = Depends(AuthService.get_user_id_from_jwt),
+    member: User = Depends(current_member),
 ) -> EntryPage:
-    items, total = await service.list(caller_id, author_id, sent_from, sent_to, q, limit, offset)
+    items, total = await service.list(
+        member.business_id, author_id, sent_from, sent_to, q, limit, offset
+    )
     return EntryPage(items=items, total=total, limit=limit, offset=offset)
 
 
@@ -44,6 +47,6 @@ async def list_entries(
 async def get_entry(
     entry_id: uuid.UUID,
     service: EntryService = Depends(get_service),
-    caller_id: uuid.UUID = Depends(AuthService.get_user_id_from_jwt),
+    member: User = Depends(current_member),
 ) -> EntryOut:
-    return await service.get(entry_id, caller_id)
+    return await service.get(member.business_id, entry_id)

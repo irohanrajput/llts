@@ -5,12 +5,13 @@ from datetime import datetime, timedelta, timezone
 
 import bcrypt
 import jwt
-from fastapi import HTTPException, Request
+from fastapi import Depends, HTTPException, Request
 from sqlalchemy import select
 from sqlalchemy.exc import IntegrityError
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.core.config import settings
+from app.core.db.session import get_session
 from app.core.logging import get_logger
 from app.domains.users.models import User
 
@@ -79,3 +80,23 @@ class AuthService:
 
         logger.info("user logged in: %s (%s)", username, user.id)
         return self.create_access_token(user.id)
+
+
+async def current_user(
+    request: Request,
+    session: AsyncSession = Depends(get_session),
+) -> User:
+    """The caller, resolved once per request. The token carries identity; the business
+    is read from the DB so that revoking membership takes effect immediately."""
+    user = await session.get(User, AuthService.get_user_id_from_jwt(request))
+    if user is None:
+        raise HTTPException(status_code=401, detail="User no longer exists")
+    return user
+
+
+async def current_member(user: User = Depends(current_user)) -> User:
+    """A caller who belongs to a business. Every tenant-scoped endpoint depends on
+    this, so no service has to do auth."""
+    if user.business_id is None:
+        raise HTTPException(status_code=403, detail="You must belong to a business")
+    return user
