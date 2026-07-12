@@ -14,7 +14,9 @@ from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.core.logging import get_logger
 from app.domains.businesses.models import Business
+from app.domains.entities.models import Entity, Mention, UnresolvedMention
 from app.domains.entries.models import Entry
+from app.domains.lexicon.models import LexiconTerm
 from app.domains.users.models import User
 
 logger = get_logger(__name__)
@@ -111,8 +113,17 @@ class BusinessService:
         delete_users is set, otherwise just detached."""
         business = await self._get_as_member(business_id, caller_id)
 
-        # entries first — they reference both the business and its users
+        # FK order: mentions point at entries and entities, entities and entries point
+        # at the business, and learned lexicon rows point at the business and its users
+        await self.session.execute(delete(Mention).where(Mention.business_id == business_id))
+        await self.session.execute(
+            delete(UnresolvedMention).where(UnresolvedMention.business_id == business_id)
+        )
+        await self.session.execute(delete(Entity).where(Entity.business_id == business_id))
         await self.session.execute(delete(Entry).where(Entry.business_id == business_id))
+        await self.session.execute(
+            delete(LexiconTerm).where(LexiconTerm.business_id == business_id)
+        )
 
         if delete_users:
             await self.session.execute(delete(User).where(User.business_id == business_id))
