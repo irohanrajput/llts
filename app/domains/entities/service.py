@@ -1,0 +1,125 @@
+"""Entities are discovered from entries, never created by a user.
+
+The same parse() runs on ingest and on the lookup query. That is what guarantees
+"order #4521" typed by the owner finds "Order 4521" typed by the warehouse.
+"""
+
+import uuid
+
+from fastapi import HTTPException
+from sqlalchemy import select
+from sqlalchemy.dialects.postgresql import insert
+from sqlalchemy.ext.asyncio import AsyncSession
+
+from app.core.logging import get_logger
+from app.domains.entities.models import Entity, Mention, UnresolvedMention
+from app.domains.entities.parser import EntityMatch, parse
+from app.domains.entries.models import Entry
+from app.domains.lexicon.service import LexiconService
+
+logger = get_logger(__name__)
+
+
+class EntityService:
+    def __init__(self, session: AsyncSession):
+        self.session = session
+        self.lexicon = LexiconService(session)
+
+    async def link_entry(self, entry: Entry) -> None:
+        """Parse an entry and persist what it mentions. Runs inside the ingest
+        transaction, so mentions are queryable the moment the entry commits."""
+        terms = await self.lexicon.terms_for(entry.business_id)
+        result = parse(entry.body, terms)
+
+        for match in result.matches:
+            entity_id = await self._upsert_entity(entry.business_id, match)
+            await self.session.execute(
+                insert(Mention)
+                .values(
+                    business_id=entry.business_id,
+                    entry_id=entry.id,
+                    entity_id=entity_id,
+                    span_start=match.span_start,
+                    span_end=match.span_end,
+                    extractor="regex",
+                )
+                .on_conflict_do_nothing()
+            )
+
+        for ref in result.unresolved:
+            self.session.add(
+                UnresolvedMention(
+                    business_id=entry.business_id,
+                    entry_id=entry.id,
+                    span_start=ref.span_start,
+                    span_end=ref.span_end,
+                    text=ref.text,
+                    cluster_key=ref.cluster_key,
+                    reason=ref.reason,
+                )
+            )
+
+        if result.matches or result.unresolved:
+            logger.info(
+                "entry %s: %d linked, %d unresolved",
+                entry.id, len(result.matches), len(result.unresolved),
+            )
+
+    async def _upsert_entity(self, business_id: uuid.UUID, match: EntityMatch) -> uuid.UUID:
+        """ON CONFLICT, never SELECT-then-INSERT: two entries mentioning #4521 at the
+        same moment must not race into two rows."""
+        stmt = (
+            insert(Entity)
+            .values(
+                business_id=business_id,
+                type=match.type,
+                canonical_key=match.canonical_key,
+                display_name=match.display_name,
+            )
+            .on_conflict_do_nothing(constraint="uq_entities_identity")
+            .returning(Entity.id)
+        )
+        entity_id = await self.session.scalar(stmt)
+        if entity_id is not None:
+            return entity_id
+
+        return await self.session.scalar(
+            select(Entity.id).where(
+                Entity.business_id == business_id,
+                Entity.type == match.type,
+                Entity.canonical_key == match.canonical_key,
+            )
+        )
+
+    async def resolve(self, business_id: uuid.UUID, query: str) -> Entity:
+        """"Order #4521", "order 4521" and "#4521" all land on the same row."""
+        terms = await self.lexicon.terms_for(business_id)
+        matches = parse(query, terms).matches
+
+        if not matches:
+            raise HTTPException(status_code=422, detail=f"Could not read an entity from {query!r}")
+
+        match = matches[0]
+        entity = await self.session.scalar(
+            select(Entity).where(
+                Entity.business_id == business_id,
+                Entity.type == match.type,
+                Entity.canonical_key == match.canonical_key,
+            )
+        )
+        if entity is None:
+            logger.info("no entity for %s:%s in business %s", match.type, match.canonical_key, business_id)
+            raise HTTPException(status_code=404, detail=f"Nothing known about {match.display_name}")
+
+        return entity
+
+    async def timeline(self, business_id: uuid.UUID, entity_id: uuid.UUID) -> list[Entry]:
+        """Every entry mentioning this entity, chronologically. One index seek."""
+        rows = await self.session.scalars(
+            select(Entry)
+            .join(Mention, Mention.entry_id == Entry.id)
+            .where(Mention.business_id == business_id, Mention.entity_id == entity_id)
+            .order_by(Entry.sent_at, Entry.id)
+            .distinct()
+        )
+        return list(rows)
