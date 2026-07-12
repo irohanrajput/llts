@@ -31,7 +31,9 @@ class BusinessService:
             await self.session.flush()
         except IntegrityError as exc:
             await self.session.rollback()
-            logger.warning("flush failed, rolled back: %s", exc.orig)
+            # nothing we insert here should be able to violate a constraint — if it
+            # does, the logic above is wrong, not the caller
+            logger.error("flush failed, rolled back: %s", exc.orig)
             raise HTTPException(
                 status_code=409, detail="Operation conflicts with existing data"
             ) from exc
@@ -43,7 +45,7 @@ class BusinessService:
             await self.session.commit()
         except IntegrityError as exc:
             await self.session.rollback()
-            logger.warning("commit failed, rolled back: %s", exc.orig)
+            logger.error("commit failed, rolled back: %s", exc.orig)
             raise HTTPException(
                 status_code=409, detail="Operation conflicts with existing data"
             ) from exc
@@ -51,6 +53,7 @@ class BusinessService:
     async def _get_user(self, user_id: uuid.UUID) -> User:
         user = await self.session.get(User, user_id)
         if user is None:
+            logger.info("user not found: %s", user_id)
             raise HTTPException(status_code=404, detail="User not found")
         return user
 
@@ -58,11 +61,22 @@ class BusinessService:
         """Load a business the caller belongs to. Non-members get 404, not 403 —
         we don't confirm the existence of businesses they have no part in."""
         caller = await self._get_user(caller_id)
+
         if caller.business_id != business_id:
+            # worth a record: this is someone reaching for another tenant's data
+            logger.info(
+                "user %s reached for business %s but belongs to %s",
+                caller_id, business_id, caller.business_id,
+            )
             raise HTTPException(status_code=404, detail="Business not found")
+
         business = await self.session.get(Business, business_id)
         if business is None:
+            # the caller's business_id points at a business that doesn't exist — that
+            # is a broken FK or a bad delete, i.e. our bug
+            logger.error("user %s belongs to missing business %s", caller_id, business_id)
             raise HTTPException(status_code=404, detail="Business not found")
+
         return business
 
     async def get(self, business_id: uuid.UUID, caller_id: uuid.UUID) -> Business:
@@ -71,6 +85,7 @@ class BusinessService:
     async def create(self, name: str, creator_id: uuid.UUID) -> Business:
         creator = await self._get_user(creator_id)
         if creator.business_id is not None:
+            logger.info("user %s already belongs to business %s", creator_id, creator.business_id)
             raise HTTPException(status_code=409, detail="You already belong to a business")
 
         business = Business(name=name)
@@ -120,8 +135,13 @@ class BusinessService:
 
         user = await self._get_user(user_id)
         if user.business_id == business_id:
+            logger.info("user %s is already in business %s", user_id, business_id)
             raise HTTPException(status_code=409, detail="User already in this business")
         if user.business_id is not None:
+            logger.info(
+                "user %s belongs to business %s, cannot add to %s",
+                user_id, user.business_id, business_id,
+            )
             raise HTTPException(status_code=409, detail="User already belongs to another business")
 
         user.business_id = business_id

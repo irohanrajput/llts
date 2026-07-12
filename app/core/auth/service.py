@@ -50,6 +50,7 @@ class AuthService:
             )
             return uuid.UUID(payload["sub"])
         except (jwt.PyJWTError, KeyError, ValueError) as exc:
+            logger.info("rejected a token: %s", exc)
             raise HTTPException(status_code=401, detail="Invalid or expired token") from exc
 
     async def signup(self, username: str, name: str, password: str) -> User:
@@ -62,7 +63,7 @@ class AuthService:
             # the UNIQUE index on username is the arbiter: two racing signups both pass
             # any pre-check we could write, and only the constraint stops the second one
             await self.session.rollback()
-            logger.warning("signup rejected, username taken: %s", username)
+            logger.info("signup rejected, username taken: %s", username)
             raise HTTPException(status_code=409, detail="Username already taken") from exc
 
         logger.info("user signed up: %s (%s)", username, user.id)
@@ -73,7 +74,7 @@ class AuthService:
 
         # same error for both cases — never reveal which half failed
         if user is None or not self.verify_password(password, user.password_hash):
-            logger.warning("failed login for username: %s", username)
+            logger.info("failed login for username: %s", username)
             raise HTTPException(status_code=401, detail="Invalid username or password")
 
         logger.info("user logged in: %s (%s)", username, user.id)

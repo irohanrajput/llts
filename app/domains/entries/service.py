@@ -28,11 +28,17 @@ class EntryService:
         the entry is filed under. The client never gets to name it."""
         user = await self.session.get(User, user_id)
         if user is None:
+            # a signed token for a user that no longer exists: they were deleted while
+            # the token was still valid
+            logger.info("token names a user that no longer exists: %s", user_id)
             raise HTTPException(status_code=401, detail="User no longer exists")
+
         if user.business_id is None:
+            logger.info("user %s has no business", user_id)
             raise HTTPException(
                 status_code=403, detail="You must belong to a business to file an entry"
             )
+
         return user
 
     async def create(self, author_id: uuid.UUID, body: str, sent_at: datetime | None) -> Entry:
@@ -50,7 +56,9 @@ class EntryService:
             await self.session.commit()
         except IntegrityError as exc:
             await self.session.rollback()
-            logger.warning("entry insert failed, rolled back: %s", exc.orig)
+            # the author and their business were both just verified, so a constraint
+            # failure here means the write path is wrong
+            logger.error("entry insert failed, rolled back: %s", exc.orig)
             raise HTTPException(status_code=409, detail="Could not save entry") from exc
 
         logger.info(
@@ -64,7 +72,9 @@ class EntryService:
         entry = await self.session.get(Entry, entry_id)
         # an entry in another business is a 404, not a 403 — we don't confirm it exists
         if entry is None or entry.business_id != caller.business_id:
+            logger.info("entry %s not visible to user %s", entry_id, caller_id)
             raise HTTPException(status_code=404, detail="Entry not found")
+
         return entry
 
     async def list(
@@ -80,6 +90,7 @@ class EntryService:
         caller = await self._get_author(caller_id)
 
         if sent_from and sent_to and sent_from > sent_to:
+            logger.info("bad date range from=%s to=%s", sent_from, sent_to)
             raise HTTPException(status_code=422, detail="'from' must be before 'to'")
 
         # the tenant filter is not optional and never client-supplied
