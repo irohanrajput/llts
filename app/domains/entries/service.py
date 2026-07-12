@@ -23,9 +23,13 @@ class EntryService:
     def __init__(self, session: AsyncSession):
         self.session = session
 
-    async def _get_author(self, user_id: uuid.UUID) -> User:
-        """The author must exist and belong to a business — that business is the one
-        the entry is filed under. The client never gets to name it."""
+    async def _get_member(self, user_id: uuid.UUID) -> User:
+        """Resolve the token's user id into a user with a business.
+
+        This is the tenant lookup, not an optimisation: the token carries only a user
+        id, and every query here is scoped by business_id. The users row is the only
+        thing that connects the two.
+        """
         user = await self.session.get(User, user_id)
         if user is None:
             # a signed token for a user that no longer exists: they were deleted while
@@ -35,14 +39,12 @@ class EntryService:
 
         if user.business_id is None:
             logger.info("user %s has no business", user_id)
-            raise HTTPException(
-                status_code=403, detail="You must belong to a business to file an entry"
-            )
+            raise HTTPException(status_code=403, detail="You must belong to a business")
 
         return user
 
     async def create(self, author_id: uuid.UUID, body: str, sent_at: datetime | None) -> Entry:
-        author = await self._get_author(author_id)
+        author = await self._get_member(author_id)
 
         entry = Entry(
             business_id=author.business_id,
@@ -67,7 +69,7 @@ class EntryService:
         return entry
 
     async def get(self, entry_id: uuid.UUID, caller_id: uuid.UUID) -> Entry:
-        caller = await self._get_author(caller_id)
+        caller = await self._get_member(caller_id)
 
         entry = await self.session.get(Entry, entry_id)
         # an entry in another business is a 404, not a 403 — we don't confirm it exists
@@ -87,7 +89,7 @@ class EntryService:
         limit: int = 50,
         offset: int = 0,
     ) -> tuple[list[Entry], int]:
-        caller = await self._get_author(caller_id)
+        caller = await self._get_member(caller_id)
 
         if sent_from and sent_to and sent_from > sent_to:
             logger.info("bad date range from=%s to=%s", sent_from, sent_to)

@@ -1,4 +1,5 @@
 from fastapi import FastAPI, Request
+from fastapi.middleware.cors import CORSMiddleware
 from fastapi.responses import JSONResponse
 
 from app.api import api_router
@@ -10,6 +11,16 @@ setup_logging()
 logger = get_logger(__name__)
 
 app = FastAPI(title=settings.app_name)
+
+# allow_origin_regex rather than allow_origins=["*"], because a file:// page sends
+# Origin: null, which the wildcard form does not match
+app.add_middleware(
+    CORSMiddleware,
+    allow_origin_regex=".*",
+    allow_methods=["*"],
+    allow_headers=["*"],
+)
+
 app.include_router(health_router)
 app.include_router(api_router)
 
