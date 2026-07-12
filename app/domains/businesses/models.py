@@ -3,7 +3,7 @@
 from sqlalchemy import String
 from sqlalchemy.orm import Mapped, mapped_column
 
-from app.db.base import Base, TimestampMixin, UUIDMixin
+from app.core.db.base import Base, TimestampMixin, UUIDMixin
 
 
 class Business(UUIDMixin, TimestampMixin, Base):
