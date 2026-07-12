@@ -163,9 +163,10 @@ class EntityService:
             )
         )
         if entity is None:
-            logger.info("no entity for %s:%s in business %s", match.type, match.canonical_key, business_id)
+            logger.info("%r -> %s:%s, but nothing mentions it", query, match.type, match.canonical_key)
             raise HTTPException(status_code=404, detail=f"Nothing known about {match.display_name}")
 
+        logger.info("%r -> %s:%s", query, entity.type, entity.canonical_key)
         return entity
 
     async def timeline(self, business_id: uuid.UUID, entity_id: uuid.UUID) -> list[Entry]:
@@ -177,7 +178,9 @@ class EntityService:
             .order_by(Entry.sent_at, Entry.id)
             .distinct()
         )
-        return list(rows)
+        entries = list(rows)
+        logger.info("timeline: %d entries mention %s", len(entries), entity_id)
+        return entries
 
 
 async def enrich_entry(entry_id: uuid.UUID) -> None:

@@ -4,6 +4,9 @@ import logging
 
 from app.core.config import settings
 
+# they log every TLS handshake and chunk at DEBUG — ours is the signal, theirs is not
+NOISY = ("httpx", "httpcore", "google_genai", "asyncio", "urllib3", "sqlalchemy.engine")
+
 
 def setup_logging() -> None:
     logging.basicConfig(
@@ -11,6 +14,8 @@ def setup_logging() -> None:
         format="%(asctime)s  %(levelname)-7s  %(name)s  %(message)s",
         datefmt="%H:%M:%S",
     )
+    for name in NOISY:
+        logging.getLogger(name).setLevel(logging.WARNING)
 
 
 def get_logger(name: str) -> logging.Logger:
