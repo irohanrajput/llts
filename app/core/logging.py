@@ -1,5 +1,3 @@
-"""Logging setup. Call setup_logging() once at startup, then use get_logger(__name__)."""
-
 import logging
 
 from app.core.config import settings

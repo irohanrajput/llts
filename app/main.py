@@ -27,7 +27,6 @@ app.include_router(api_router)
 
 @app.exception_handler(Exception)
 async def unhandled_error(request: Request, exc: Exception) -> JSONResponse:
-    """Last resort: log the traceback, and never leak internals to the client."""
     logger.exception("unhandled error on %s %s", request.method, request.url.path)
     return JSONResponse(status_code=500, content={"detail": "Internal server error"})
 

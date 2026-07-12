@@ -1,5 +1,5 @@
 import uuid
-from datetime import datetime, timedelta, timezone
+from datetime import UTC, datetime, timedelta
 
 from pydantic import BaseModel, ConfigDict, Field, field_validator
 
@@ -27,7 +27,7 @@ class EntryCreate(BaseModel):
         if v.tzinfo is None:
             raise ValueError("sent_at must include a timezone")
         # a far-future timestamp would sit at the top of every timeline forever
-        if v > datetime.now(timezone.utc) + MAX_CLOCK_SKEW:
+        if v > datetime.now(UTC) + MAX_CLOCK_SKEW:
             raise ValueError("sent_at is too far in the future")
         return v
 

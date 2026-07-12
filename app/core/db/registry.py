@@ -1,5 +1,3 @@
-"""Imports every models module so Base.metadata is complete for Alembic autogenerate."""
-
 from app.core.db.base import Base
 from app.domains.businesses.models import Business
 from app.domains.entities.models import Entity, Mention, UnresolvedMention

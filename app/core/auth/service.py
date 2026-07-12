@@ -1,7 +1,5 @@
-"""Everything auth: password hashing, JWT, signup and login."""
-
 import uuid
-from datetime import datetime, timedelta, timezone
+from datetime import UTC, datetime, timedelta
 
 import bcrypt
 import jwt
@@ -34,13 +32,12 @@ class AuthService:
     def create_access_token(user_id: uuid.UUID) -> str:
         payload = {
             "sub": str(user_id),
-            "exp": datetime.now(timezone.utc) + timedelta(minutes=settings.jwt_ttl_min),
+            "exp": datetime.now(UTC) + timedelta(minutes=settings.jwt_ttl_min),
         }
         return jwt.encode(payload, settings.jwt_secret, algorithm="HS256")
 
     @staticmethod
     def get_user_id_from_jwt(request: Request) -> uuid.UUID:
-        """FastAPI dependency: the caller's user id, read from the Bearer token."""
         auth = request.headers.get("Authorization", "")
         if not auth.startswith("Bearer "):
             raise HTTPException(status_code=401, detail="Not authenticated")
@@ -86,8 +83,6 @@ async def current_user(
     request: Request,
     session: AsyncSession = Depends(get_session),
 ) -> User:
-    """The caller, resolved once per request. The token carries identity; the business
-    is read from the DB so that revoking membership takes effect immediately."""
     user = await session.get(User, AuthService.get_user_id_from_jwt(request))
     if user is None:
         raise HTTPException(status_code=401, detail="User no longer exists")
@@ -95,8 +90,6 @@ async def current_user(
 
 
 async def current_member(user: User = Depends(current_user)) -> User:
-    """A caller who belongs to a business. Every tenant-scoped endpoint depends on
-    this, so no service has to do auth."""
     if user.business_id is None:
         raise HTTPException(status_code=403, detail="You must belong to a business")
     return user

@@ -3,8 +3,6 @@ from dataclasses import dataclass, field
 
 @dataclass(frozen=True)
 class Term:
-    """One lexicon row: a number next to `term_norm` is an `entity_type`."""
-
     term_norm: str
     entity_type: str
     polarity: str  # positive | guard
@@ -21,8 +19,6 @@ class EntityMatch:
 
 @dataclass(frozen=True)
 class UnresolvedRef:
-    """Something id-shaped that we refused to guess at."""
-
     text: str
     cluster_key: str  # groups identical mysteries so one tap resolves all of them
     reason: str  # bare_number | unknown_cue | type_conflict

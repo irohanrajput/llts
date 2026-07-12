@@ -1,10 +1,3 @@
-"""Business CRUD and membership.
-
-Membership is a single column (users.business_id), so a user is in at most one
-business at a time. Every operation here is member-only: the caller must already
-belong to the business they are acting on.
-"""
-
 import uuid
 
 from fastapi import HTTPException
@@ -26,23 +19,9 @@ class BusinessService:
     def __init__(self, session: AsyncSession):
         self.session = session
 
-    async def _flush(self) -> None:
-        """flush() is what actually sends the INSERT, so it can hit a constraint
-        just like commit() can."""
-        try:
-            await self.session.flush()
-        except IntegrityError as exc:
-            await self.session.rollback()
-            # nothing we insert here should be able to violate a constraint — if it
-            # does, the logic above is wrong, not the caller
-            logger.error("flush failed, rolled back: %s", exc.orig)
-            raise HTTPException(
-                status_code=409, detail="Operation conflicts with existing data"
-            ) from exc
-
+    # A failed commit must roll back, or the session stays poisoned. Nothing here should
+    # be able to violate a constraint — if it does, the logic above is wrong.
     async def _commit(self) -> None:
-        """A failed commit must roll back, or the session stays poisoned and every
-        later statement on it errors out."""
         try:
             await self.session.commit()
         except IntegrityError as exc:
@@ -60,15 +39,15 @@ class BusinessService:
         return user
 
     async def _get_as_member(self, business_id: uuid.UUID, caller_id: uuid.UUID) -> Business:
-        """Load a business the caller belongs to. Non-members get 404, not 403 —
-        we don't confirm the existence of businesses they have no part in."""
         caller = await self._get_user(caller_id)
 
         if caller.business_id != business_id:
             # worth a record: this is someone reaching for another tenant's data
             logger.info(
                 "user %s reached for business %s but belongs to %s",
-                caller_id, business_id, caller.business_id,
+                caller_id,
+                business_id,
+                caller.business_id,
             )
             raise HTTPException(status_code=404, detail="Business not found")
 
@@ -87,12 +66,16 @@ class BusinessService:
     async def create(self, name: str, creator_id: uuid.UUID) -> Business:
         creator = await self._get_user(creator_id)
         if creator.business_id is not None:
-            logger.info("user %s already belongs to business %s", creator_id, creator.business_id)
+            logger.info(
+                "user %s already belongs to business %s",
+                creator_id,
+                creator.business_id,
+            )
             raise HTTPException(status_code=409, detail="You already belong to a business")
 
         business = Business(name=name)
         self.session.add(business)
-        await self._flush()  # assigns business.id before we reference it
+        await self.session.flush()  # assigns business.id before we reference it
 
         creator.business_id = business.id
         await self._commit()
@@ -109,8 +92,6 @@ class BusinessService:
     async def delete(
         self, business_id: uuid.UUID, caller_id: uuid.UUID, delete_users: bool = False
     ) -> None:
-        """Always deletes the business and its entries. Members are deleted if
-        delete_users is set, otherwise just detached."""
         business = await self._get_as_member(business_id, caller_id)
 
         # FK order: mentions point at entries and entities, entities and entries point
@@ -136,7 +117,9 @@ class BusinessService:
         await self._commit()
         logger.info(
             "business deleted: %s by user %s (delete_users=%s)",
-            business_id, caller_id, delete_users,
+            business_id,
+            caller_id,
+            delete_users,
         )
 
     async def add_user(
@@ -151,7 +134,9 @@ class BusinessService:
         if user.business_id is not None:
             logger.info(
                 "user %s belongs to business %s, cannot add to %s",
-                user_id, user.business_id, business_id,
+                user_id,
+                user.business_id,
+                business_id,
             )
             raise HTTPException(status_code=409, detail="User already belongs to another business")
 

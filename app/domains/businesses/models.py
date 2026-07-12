@@ -1,5 +1,3 @@
-"""The tenant. Every other row in the system belongs to exactly one business."""
-
 from sqlalchemy import String
 from sqlalchemy.orm import Mapped, mapped_column
 

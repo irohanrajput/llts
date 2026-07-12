@@ -1,5 +1,3 @@
-"""Declarative base plus the column mixins each model opts into."""
-
 import uuid
 from datetime import datetime
 

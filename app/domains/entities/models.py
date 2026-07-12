@@ -1,10 +1,3 @@
-"""Entities are discovered from messages, never created by a user.
-
-entities  — a thing that was mentioned. Identity is (business, type, canonical_key).
-mentions  — the index: which entry mentions which entity, at which character span.
-unresolved_mentions — "something is here and we don't know what". The tap queue.
-"""
-
 import uuid
 from datetime import datetime
 
@@ -25,10 +18,6 @@ from sqlalchemy.orm import Mapped, mapped_column
 
 from app.core.db.base import Base, TimestampMixin, UUIDMixin
 
-ENTITY_TYPES = ("order", "invoice", "machine", "party")
-EXTRACTORS = ("regex", "llm", "llm_coref", "human")
-UNRESOLVED_REASONS = ("bare_number", "unknown_cue", "type_conflict", "pronoun")
-
 
 class Entity(UUIDMixin, TimestampMixin, Base):
     __tablename__ = "entities"
@@ -48,9 +37,7 @@ class Entity(UUIDMixin, TimestampMixin, Base):
         # 4521 != 4522 (key), order != invoice (type), Acme != Bolt (business)
         UniqueConstraint("business_id", "type", "canonical_key", name="uq_entities_identity"),
         UniqueConstraint("business_id", "id", name="uq_entities_business_id"),
-        CheckConstraint(
-            "type IN ('order','invoice','machine','party')", name="ck_entities_type"
-        ),
+        CheckConstraint("type IN ('order','invoice','machine','party')", name="ck_entities_type"),
     )
 
 
@@ -89,7 +76,8 @@ class Mention(Base):
         Index("ix_mentions_lookup", "business_id", "entity_id", "entry_id"),
         CheckConstraint("span_end > span_start", name="ck_mentions_span"),
         CheckConstraint(
-            "extractor IN ('regex','llm','llm_coref','human')", name="ck_mentions_extractor"
+            "extractor IN ('regex','llm','llm_coref','human')",
+            name="ck_mentions_extractor",
         ),
     )
 

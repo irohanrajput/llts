@@ -1,5 +1,3 @@
-"""A short update filed by a team member. Immutable once written."""
-
 import uuid
 from datetime import datetime
 

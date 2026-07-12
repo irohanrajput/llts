@@ -9,5 +9,4 @@ user_router = APIRouter(prefix="/users", tags=["users"])
 
 @user_router.get("/me")
 async def me(user: User = Depends(current_user)) -> UserOut:
-    """Who am I, and which business am I in. business_id is null until you join one."""
     return user

@@ -1,11 +1,5 @@
-"""Entries: append-only updates, always scoped to a business.
-
-An entry is never updated or deleted — a correction is a new entry. That is what
-makes it possible to reason about conflicting reports over time.
-"""
-
 import uuid
-from datetime import datetime, timezone
+from datetime import UTC, datetime
 
 from fastapi import HTTPException
 from sqlalchemy import func, select
@@ -25,13 +19,17 @@ class EntryService:
         self.entities = EntityService(session)
 
     async def create(
-        self, business_id: uuid.UUID, author_id: uuid.UUID, body: str, sent_at: datetime | None
+        self,
+        business_id: uuid.UUID,
+        author_id: uuid.UUID,
+        body: str,
+        sent_at: datetime | None,
     ) -> Entry:
         entry = Entry(
             business_id=business_id,
             author_id=author_id,
             body=body,
-            sent_at=sent_at or datetime.now(timezone.utc),
+            sent_at=sent_at or datetime.now(UTC),
         )
         self.session.add(entry)
 

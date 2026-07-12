@@ -171,10 +171,6 @@ def parse(text: str, lexicon: list[Term]) -> ParseResult:
             types = set()
 
         digits = token.text.replace(",", "")
-
-        # an unknown word sitting exactly where a cue goes IS the signal — "shipment 3"
-        # and "floor 2" are obviously references, whatever the digit count. Only a BARE
-        # number needs the length floor, to keep "we did 50 today" out of the queue.
         if len(digits) < MIN_ID_DIGITS and nearest_unknown_word is None:
             continue
 
